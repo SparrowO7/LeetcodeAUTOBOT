@@ -1,6 +1,8 @@
 """LeetCode API client — fetch problems, submit solutions, check results."""
 
+import random
 import time
+from collections.abc import Iterator
 import requests
 
 
@@ -30,6 +32,16 @@ class LeetCodeClient:
         })
 
     # ---------- fetching problems ----------
+
+    def is_signed_in(self) -> bool:
+        """True if the session cookies are still valid (logged in).
+
+        The LEETCODE_SESSION cookie expires every couple of weeks; once it does,
+        problems still fetch (public data) but run/submit return 403. This lets
+        callers fail with a clear message instead of a cryptic Forbidden error.
+        """
+        data = self._graphql("query { userStatus { isSignedIn username } }")
+        return bool(data.get("userStatus", {}).get("isSignedIn"))
 
     def get_daily_challenge(self) -> dict:
         """Return today's daily challenge question metadata."""
@@ -78,9 +90,23 @@ class LeetCodeClient:
         data = self._graphql(query, {"titleSlug": title_slug})
         return data["question"]
 
-    def list_problems(self, limit: int = 50, difficulty: str | None = None,
-                      status: str | None = None) -> list[dict]:
-        """List problems. difficulty in {EASY, MEDIUM, HARD}; status in {NOT_STARTED, AC, TRIED}."""
+    def random_unstarted_problems(self, difficulty: str | None = None,
+                                  category: str = "") -> Iterator[dict]:
+        """Visit catalog pages in random order and yield free candidates."""
+        page_size = 100
+        first_page = self._problem_page(page_size, 0, difficulty, "NOT_STARTED", category)
+        offsets = list(range(0, first_page["total"], page_size))
+        random.shuffle(offsets)
+        for offset in offsets:
+            page = first_page if offset == 0 else self._problem_page(
+                page_size, offset, difficulty, "NOT_STARTED", category
+            )
+            candidates = [q for q in page["questions"] if not q.get("paidOnly")]
+            random.shuffle(candidates)
+            yield from candidates
+
+    def _problem_page(self, limit: int, skip: int, difficulty: str | None,
+                      status: str, category: str) -> dict:
         filters: dict = {}
         if difficulty:
             filters["difficulty"] = difficulty
@@ -106,10 +132,9 @@ class LeetCodeClient:
           }
         }
         """
-        variables = {"categorySlug": "", "limit": limit, "skip": 0, "filters": filters}
-        data = self._graphql(query, variables)
-        qs = data["problemsetQuestionList"]["questions"]
-        return [q for q in qs if not q.get("paidOnly")]
+        variables = {"categorySlug": category, "limit": limit, "skip": skip,
+                     "filters": filters}
+        return self._graphql(query, variables)["problemsetQuestionList"]
 
     # ---------- submitting ----------
 

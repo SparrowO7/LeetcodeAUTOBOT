@@ -37,14 +37,14 @@
     <Hidden>false</Hidden>
     <RunOnlyIfIdle>false</RunOnlyIfIdle>
     <WakeToRun>false</WakeToRun>
-    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
     <Priority>7</Priority>
   </Settings>
   <Actions Context="Author">
     <Exec>
       <Command>C:\Users\Harsh Tiwari\AppData\Local\Programs\Python\Python313\pythonw.exe</Command>
-      <Arguments>"C:\Users\Harsh Tiwari\Desktop\dfg\leetcode_bot\run_daily.py"</Arguments>
-      <WorkingDirectory>C:\Users\Harsh Tiwari\Desktop\dfg\leetcode_bot</WorkingDirectory>
+      <Arguments>"C:\Users\Harsh Tiwari\Desktop\TC\dfg\leetcode_bot\run_daily.py"</Arguments>
+      <WorkingDirectory>C:\Users\Harsh Tiwari\Desktop\TC\dfg\leetcode_bot</WorkingDirectory>
     </Exec>
   </Actions>
 </Task>

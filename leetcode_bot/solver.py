@@ -10,6 +10,7 @@ Pick with BOT_PROVIDER in .env (default: gemini).
 
 import os
 import re
+import time
 
 
 # Map LeetCode langSlug -> a friendly name for the prompt.
@@ -47,7 +48,13 @@ class Solver:
             if not key:
                 raise RuntimeError("GEMINI_API_KEY not set in environment.")
             from google import genai
-            self._gemini = genai.Client(api_key=key)
+            self._gemini = genai.Client(
+                api_key=key,
+                http_options=genai.types.HttpOptions(
+                    timeout=45000,
+                    retry_options=genai.types.HttpRetryOptions(attempts=1),
+                ),
+            )
         elif self.provider == "claude":
             key = os.environ.get("ANTHROPIC_API_KEY")
             if not key:
@@ -104,10 +111,7 @@ no markdown outside the one code block."""
 
     def _call_model(self, prompt: str) -> str:
         if self.provider == "gemini":
-            resp = self._gemini.models.generate_content(
-                model=self.model, contents=prompt
-            )
-            return resp.text
+            return self._call_gemini(prompt)
         if self.provider == "claude":
             resp = self._anthropic.messages.create(
                 model=self.model,
@@ -122,6 +126,28 @@ no markdown outside the one code block."""
             )
             return resp.choices[0].message.content
         raise RuntimeError(f"Unknown provider '{self.provider}'.")
+
+
+    def _call_gemini(self, prompt: str) -> str:
+        from google.genai.errors import APIError
+
+        models = list(dict.fromkeys((
+            self.model, "gemini-3.5-flash", "gemini-3.5-flash-lite"
+        )))
+        for index, model in enumerate(models):
+            try:
+                response = self._gemini.models.generate_content(
+                    model=model, contents=prompt
+                )
+            except APIError as exc:
+                if exc.code not in {404, 503, 504} or index == len(models) - 1:
+                    raise
+                print(f"Gemini {model} returned {exc.code}; "
+                      f"trying {models[index + 1]} in 3 seconds.", flush=True)
+                time.sleep(3)
+                continue
+            self.model = model
+            return response.text
 
 
 def _extract_code(text: str) -> str:

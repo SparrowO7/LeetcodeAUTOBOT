@@ -13,7 +13,6 @@ Usage:
 """
 
 import argparse
-import random
 import sys
 import time
 from datetime import datetime
@@ -62,33 +61,38 @@ def choose_question(client: LeetCodeClient, args) -> str:
     if args.command == "slug":
         return args.slug
     if args.command == "random":
-        problems = client.list_problems(
-            limit=100, difficulty=args.difficulty, status="NOT_STARTED"
-        )
-        if not problems:
-            sys.exit("No unsolved free problems found for that filter.")
-        chosen = random.choice(problems)
-        print(f"Picked: {chosen['title']} ({chosen['difficulty']})")
-        return chosen["titleSlug"]
+        slugs = pick_random_slugs(client, 1, args.difficulty)
+        if not slugs:
+            sys.exit("No unstarted free problems support the configured language.")
+        return slugs[0]
     sys.exit(f"Unknown command: {args.command}")
 
 
 def pick_random_slugs(client: LeetCodeClient, count: int,
-                      difficulty: str | None = None) -> list[str]:
-    """Pick `count` distinct random unsolved free problem slugs.
-
-    difficulty=None means any difficulty (Easy/Medium/Hard mixed).
-    """
-    problems = client.list_problems(
-        limit=300, difficulty=difficulty, status="NOT_STARTED"
-    )
-    if not problems:
-        return []
-    random.shuffle(problems)
-    picked = problems[:count]
-    for p in picked:
-        print(f"  - {p['title']} ({p['difficulty']})")
-    return [p["titleSlug"] for p in picked]
+                      difficulty: str | None = None,
+                      exclude: set[str] | None = None) -> list[str]:
+    """Pick distinct, free, unstarted problems with a usable starter snippet."""
+    seen = set(exclude or ())
+    picked = []
+    lang = config.LANG_SLUG
+    category = "algorithms" if lang in {"java", "cpp", "python", "python3",
+                                        "javascript", "typescript", "c", "golang", "rust"} else ""
+    for candidate in client.random_unstarted_problems(difficulty, category):
+        slug = candidate["titleSlug"]
+        if slug in seen:
+            continue
+        seen.add(slug)
+        question = client.get_question_detail(slug)
+        snippets = (question or {}).get("codeSnippets") or []
+        if not any(snippet["langSlug"] == lang for snippet in snippets):
+            continue
+        print(f"  - {candidate['title']} ({candidate['difficulty']})")
+        picked.append(slug)
+        if len(picked) == count:
+            break
+    if len(picked) < count:
+        print(f"Found {len(picked)} of {count} requested random problems for {lang}.")
+    return picked
 
 
 def solve_one(client: LeetCodeClient, solver: Solver, slug: str,
@@ -197,14 +201,15 @@ def main():
                     lang_slug=config.LANG_SLUG)
 
     if args.command == "batch":
-        run_batch(client, solver, args)
-        return
+        daily_ok = run_batch(client, solver, args)
+        return 0 if daily_ok else 1
 
     slug = choose_question(client, args)
     solve_one(client, solver, slug, args.dry_run)
+    return 0
 
 
-def run_batch(client: LeetCodeClient, solver: Solver, args):
+def run_batch(client: LeetCodeClient, solver: Solver, args) -> bool:
     """Solve several problems in one run, with a human-paced gap between each so
     a scheduled daily run doesn't look like a burst of bot traffic.
 
@@ -213,24 +218,28 @@ def run_batch(client: LeetCodeClient, solver: Solver, args):
     """
     count = max(1, args.count)
     slugs: list[str] = []
+    daily_slug = None
 
     if args.include_daily:
         daily = client.get_daily_challenge()
         print(f"Daily challenge (for streak): {daily['title']} ({daily['difficulty']})")
-        slugs.append(daily["titleSlug"])
+        daily_slug = daily["titleSlug"]
+        slugs.append(daily_slug)
 
     remaining = count - len(slugs)
     if remaining > 0:
-        print(f"Picking {remaining} random "
+        print(f"Picking {remaining} random unsolved "
               f"{args.difficulty or 'any-difficulty'} problem(s):")
-        for slug in pick_random_slugs(client, remaining, args.difficulty):
-            if slug not in slugs:  # don't repeat the daily challenge
-                slugs.append(slug)
+        slugs.extend(pick_random_slugs(
+            client, remaining, args.difficulty,
+            exclude={daily_slug} if daily_slug else None,
+        ))
 
     if not slugs:
         sys.exit("No problems to solve (no unsolved free problems for that filter).")
 
     accepted = 0
+    daily_accepted = daily_slug is None
     for i, slug in enumerate(slugs, 1):
         print(f"\n===== Problem {i}/{len(slugs)}: {slug} =====")
         try:
@@ -240,6 +249,8 @@ def run_batch(client: LeetCodeClient, solver: Solver, args):
             continue
         if result and result.get("status_msg") == "Accepted":
             accepted += 1
+            if slug == daily_slug:
+                daily_accepted = True
         # Space out submissions to stay well under any rate limit.
         if i < len(slugs) and args.gap > 0:
             print(f"Waiting {args.gap}s before the next problem...")
@@ -247,7 +258,10 @@ def run_batch(client: LeetCodeClient, solver: Solver, args):
 
     print(f"\nBatch done. Accepted {accepted}/{len(slugs)}"
           f"{' (dry run — nothing submitted)' if args.dry_run else ''}.")
+    if daily_slug and not daily_accepted:
+        print("Daily challenge was not accepted; it will be retried later.")
+    return daily_accepted
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
